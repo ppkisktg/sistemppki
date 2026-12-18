@@ -1738,22 +1738,40 @@ const PPMN = {
     it.qty = n; Store.save(); Log.add('Laras stok', `${it.name} (${it.code}) ${d > 0 ? '+' : ''}${d} → ${n}`);
     this.list(); this.showScan(it);
   },
+  loadZX() {
+    if (window.ZXing) return Promise.resolve();
+    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js'; s.onload = res; s.onerror = () => rej(new Error('lib')); document.head.appendChild(s); });
+  },
   async camera() {
-    if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { UI.toast('Pelayar ini tidak menyokong imbasan kamera. Guna pengimbas USB atau taip kod.', 'warn', 5000); return; }
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
-    catch (e) { UI.toast('Tidak dapat mengakses kamera (kebenaran ditolak).', 'error'); return; }
-    let running = true;
-    UI.modal({ title: '📷 Imbas Barcode Barang', body: '<video id="pnCam" playsinline muted class="w-full rounded-xl bg-black aspect-video"></video><p class="text-xs text-slate-500 mt-2">Halakan kamera ke barcode barang.</p>',
-      buttons: [{ label: 'Tutup Kamera', cls: 'btn-primary' }], onClose: () => { running = false; stream.getTracks().forEach(t => t.stop()); } });
-    const v = $('#pnCam'); v.srcObject = stream; try { await v.play(); } catch (e) { /* abaikan */ }
-    const det = new BarcodeDetector({ formats: ['code_128'] });
-    const loop = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { UI.toast('Kamera hanya boleh digunakan melalui HTTPS (atau localhost). Buka laman melalui pautan https://, atau guna pengimbas USB / taip kod.', 'error', 7000); return; }
+    let running = true, stop = () => {};
+    UI.modal({ title: '📷 Imbas Barcode Barang', body: '<video id="pnCam" playsinline muted class="w-full rounded-xl bg-black aspect-video"></video><p class="text-xs text-slate-500 mt-2">Halakan kamera ke barcode barang. Pastikan barcode jelas dan cukup cahaya.</p>',
+      buttons: [{ label: 'Tutup Kamera', cls: 'btn-primary' }], onClose: () => { running = false; stop(); } });
+    const v = $('#pnCam');
+    const gagal = m => { UI.closeModal(); UI.toast(m, 'error', 6000); };
+    if ('BarcodeDetector' in window) {
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+      catch (e) { return gagal('Kebenaran kamera ditolak. Benarkan akses kamera pada tetapan pelayar.'); }
+      if (!running) { stream.getTracks().forEach(t => t.stop()); return; }
+      stop = () => stream.getTracks().forEach(t => t.stop());
+      v.srcObject = stream; try { await v.play(); } catch (e) { /* abaikan */ }
+      const det = new BarcodeDetector({ formats: ['code_128'] });
+      const loop = async () => {
+        if (!running) return;
+        try { const c = await det.detect(v); if (c.length && this.scan(c[0].rawValue)) { UI.closeModal(); return; } } catch (e) { /* abaikan */ }
+        setTimeout(loop, 300);
+      };
+      loop();
+    } else {   // pelayar tanpa BarcodeDetector (iPhone/Safari, Firefox, Chrome desktop): guna pustaka ZXing
+      try { await this.loadZX(); } catch (e) { return gagal('Pustaka imbasan kamera gagal dimuatkan (perlukan internet). Guna pengimbas USB atau taip kod.'); }
       if (!running) return;
-      try { const c = await det.detect(v); if (c.length && this.scan(c[0].rawValue)) { UI.closeModal(); return; } } catch (e) { /* abaikan */ }
-      setTimeout(loop, 350);
-    };
-    loop();
+      const hints = new Map(); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_128]);
+      const reader = new ZXing.BrowserMultiFormatReader(hints, 300);
+      stop = () => { try { reader.reset(); } catch (e) { /* abaikan */ } };
+      reader.decodeFromConstraints({ video: { facingMode: 'environment' } }, v, r => { if (r && running && this.scan(r.getText())) UI.closeModal(); })
+        .catch(() => { if (running) gagal('Tidak dapat membuka kamera. Benarkan akses kamera dan pastikan guna HTTPS.'); });
+    }
   },
   printLabels(items) {
     if (!items.length) { UI.toast('Tiada barang untuk dicetak.', 'warn'); return; }
@@ -1780,7 +1798,16 @@ const PPMN = {
       if (a === 'camera') return this.camera();
     });
     pg.addEventListener('keydown', e => {
-      if (e.target.id === 'pnScan' && e.key === 'Enter') { e.preventDefault(); this.scan(e.target.value); e.target.value = ''; }
+      if (e.target.id === 'pnScan' && (e.key === 'Enter' || e.key === 'Tab') && e.target.value.trim()) { e.preventDefault(); this.scan(e.target.value); e.target.value = ''; }
+    });
+    // Pengimbas USB/Bluetooth: tangkap taipan pantas walaupun kursor tiada dalam kotak imbas
+    let buf = '', lastT = 0;
+    document.addEventListener('keydown', e => {
+      if (Router.cur !== 'ppm' || this.tabName !== 'inv' || UI.hasModal() || !Auth.user || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target; if (t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable)) return;
+      const now = Date.now();
+      if (e.key === 'Enter' || e.key === 'Tab') { if (buf.length >= 2) { e.preventDefault(); const c = buf; buf = ''; this.scan(c); } buf = ''; return; }
+      if (e.key.length === 1) { if (now - lastT > 150) buf = ''; buf += e.key; lastT = now; }
     });
     pg.addEventListener('input', e => {
       const t = e.target;
