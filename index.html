@@ -1627,6 +1627,8 @@ const BC128 = {
 
 /* ---------- PPM: INVENTORI BARANG (dengan barcode) ---------- */
 const PN_UNITS = ['PKT', 'UNIT', 'BOT', 'ROLL', 'PC'];
+const PN_FMT = ['code_128', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_39', 'codabar', 'itf', 'qr_code'];   // format barcode produk biasa (EAN/UPC dll)
+const PN_ZX = ['CODE_128', 'EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_39', 'CODABAR', 'ITF', 'QR_CODE'];
 const pnRM = n => (+n || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pnId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const PPMN = {
@@ -1657,14 +1659,14 @@ const PPMN = {
     this.inv();
     el.innerHTML = `
       <div class="card p-4"><h3 class="font-bold mb-1">🔳 Imbas Barcode Barang</h3>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mb-2">Gunakan pengimbas USB/Bluetooth (kursor dalam kotak ini) atau taip kod lalu tekan Enter.</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mb-2">Gunakan pengimbas USB/Bluetooth (kursor dalam kotak ini) atau taip kod lalu tekan Enter. Untuk <b>menambah barang baharu</b>, tekan butang ➕ di bawah lalu imbas barcode pada produk.</p>
         <div class="flex flex-wrap gap-2"><input id="pnScan" class="input font-mono" style="max-width:260px" placeholder="cth: B0001" autocomplete="off">
-          <button class="btn-primary" data-pn="scan">Cari</button><button class="btn-ghost" data-pn="camera">📷 Kamera</button></div>
+          <button class="btn-primary" data-pn="scan">Cari</button><button class="btn-ghost" data-pn="camera">📷 Kamera</button><button class="btn-green" data-pn="camadd">➕ Imbas Untuk Tambah Barang</button></div>
         <div id="pnScanRes" class="mt-3"></div></div>
       <div class="card p-4"><h3 class="font-bold mb-3">${e ? 'Edit Barang' : 'Tambah Barang Baharu'}</h3>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 items-end">
         <div class="col-span-2"><label class="label">Nama Barang</label><input id="pnName" class="input" placeholder="cth: GARBAGE BAG HDPE 10'S" value="${esc(e ? e.name : '')}"></div>
-        <div><label class="label">Kod Barcode</label><input id="pnCode" class="input font-mono" placeholder="auto (cth: ${this.genCode()})" value="${esc(e ? e.code : '')}"></div>
+        <div><label class="label">Kod Barcode</label><div class="flex gap-1"><input id="pnCode" class="input font-mono" placeholder="imbas / auto (${this.genCode()})" value="${esc(e ? e.code : '')}" autocomplete="off"><button type="button" class="btn-ghost" data-pn="camadd" title="Imbas barcode produk dengan kamera">📷</button></div></div>
         <div><label class="label">Kuantiti</label><input id="pnQty" type="number" min="0" class="input" value="${e ? e.qty : 1}"></div>
         <div><label class="label">Unit</label><select id="pnUnit" class="input">${PN_UNITS.map(u => `<option${e && e.unit === u ? ' selected' : ''}>${u}</option>`).join('')}</select></div>
         <div><label class="label">Harga Seunit (RM)</label><input id="pnPrice" type="number" min="0" step="0.01" class="input" value="${e ? e.price : 0}"></div>
@@ -1718,7 +1720,7 @@ const PPMN = {
     code = BC128.clean(code).trim(); if (!code) return false;
     const it = this.inv().find(x => x.code.toLowerCase() === code.toLowerCase());
     const box = $('#pnScanRes');
-    if (!it) { this.scanId = null; if (box) box.innerHTML = `<p class="text-sm font-semibold text-red-600">Kod "${esc(code)}" tiada dalam inventori.</p>`; this.list(); UI.toast('Kod tidak dijumpai: ' + code, 'error'); return false; }
+    if (!it) { this.scanId = null; if (box) box.innerHTML = `<div class="flex flex-wrap items-center gap-3"><p class="text-sm font-semibold text-red-600">Kod "${esc(code)}" tiada dalam inventori.</p><button class="btn-green" data-pn="newcode" data-id="${esc(code)}">➕ Tambah sebagai barang baharu</button></div>`; this.list(); UI.toast('Kod tidak dijumpai: ' + code, 'error'); return false; }
     this.scanId = it.id; this.showScan(it); this.list();
     UI.toast('✔ ' + it.name, 'ok', 2200);
     const el = document.querySelector(`[data-item="${it.id}"]`); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -1738,6 +1740,22 @@ const PPMN = {
     it.qty = n; Store.save(); Log.add('Laras stok', `${it.name} (${it.code}) ${d > 0 ? '+' : ''}${d} → ${n}`);
     this.list(); this.showScan(it);
   },
+  // Mula tambah barang baharu dengan kod yang diimbas
+  startNew(code) {
+    code = BC128.clean(code).trim(); if (!code) return;
+    this.editId = null; this.img = ''; this.scanId = null;
+    this.renderInv();
+    $('#pnCode').value = code;
+    const n = $('#pnName'); if (n) { n.focus(); n.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    UI.toast('Kod ' + code + ' diimbas. Isi nama barang & kuantiti, kemudian Simpan.', 'ok', 4500);
+  },
+  // Hasil imbasan dalam mod "tambah barang"
+  addScanned(code) {
+    code = BC128.clean(code).trim(); if (!code) return false;
+    const it = this.inv().find(x => x.code.toLowerCase() === code.toLowerCase());
+    if (it) { this.scan(code); UI.toast('Barang "' + it.name + '" sudah ada. Guna + Tambah 1 untuk tambah stok.', 'warn', 4500); return true; }
+    this.startNew(code); return true;
+  },
   loadZX() {
     if (window.ZXing) return Promise.resolve();
     return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js'; s.onload = res; s.onerror = () => rej(new Error('lib')); document.head.appendChild(s); });
@@ -1745,12 +1763,12 @@ const PPMN = {
   // Baca barcode daripada fail gambar / foto
   async decodeImage(file) {
     if ('BarcodeDetector' in window) {
-      try { const det = new BarcodeDetector({ formats: ['code_128'] }); const c = await det.detect(await createImageBitmap(file)); if (c.length) return c[0].rawValue; } catch (e) { /* cuba ZXing */ }
+      try { const det = new BarcodeDetector({ formats: PN_FMT }); const c = await det.detect(await createImageBitmap(file)); if (c.length) return c[0].rawValue; } catch (e) { /* cuba ZXing */ }
     }
     await this.loadZX();
     const url = URL.createObjectURL(file);
     try {
-      const hints = new Map(); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_128]); hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+      const hints = new Map(); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, PN_ZX.map(f => ZXing.BarcodeFormat[f])); hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
       return (await new ZXing.BrowserMultiFormatReader(hints).decodeFromImageUrl(url)).getText();
     } finally { URL.revokeObjectURL(url); }
   },
@@ -1758,10 +1776,11 @@ const PPMN = {
     const it = this.inv().find(x => x.id === id); if (!it) return;
     UI.modal({ title: it.name, body: `<div style="background:#fff;padding:14px;border-radius:10px">${BC128.svg(it.code, 80)}</div><p class="text-xs text-slate-500 mt-2">Halakan kamera ke barcode ini untuk menguji imbasan (kecerahan skrin tinggi membantu).</p>`, buttons: [{ label: 'Tutup', cls: 'btn-primary' }] });
   },
-  async camera() {
+  async camera(mode) {
+    const addMode = mode === 'add';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { UI.toast('Kamera hanya boleh digunakan melalui HTTPS (atau localhost). Buka laman melalui pautan https://, atau guna pengimbas USB / taip kod.', 'error', 7000); return; }
     let running = true, stop = () => {}, last = { c: '', t: 0 };
-    UI.modal({ title: '📷 Imbas Barcode Barang',
+    UI.modal({ title: addMode ? '➕ Imbas Barcode — Tambah Barang' : '📷 Imbas Barcode Barang',
       body: `<video id="pnCam" playsinline muted autoplay class="w-full rounded-xl bg-black aspect-video"></video>
         <p id="pnCamSt" class="text-sm font-semibold mt-2">Memulakan kamera…</p>
         <p class="text-xs text-slate-500 mt-1">Dekatkan kamera (±15–25 cm), pastikan barcode penuh dalam bingkai dan cukup cahaya. Jika barcode di skrin, gunakan butang 🔍 untuk membesarkannya.</p>
@@ -1771,7 +1790,7 @@ const PPMN = {
     const hit = code => {
       if (!running || (code === last.c && Date.now() - last.t < 2500)) return;
       last = { c: code, t: Date.now() };
-      if (this.scan(code)) UI.closeModal(); else st('Kod "' + code + '" dibaca tetapi tiada dalam inventori.');
+      if (addMode) { if (this.addScanned(code)) UI.closeModal(); } else if (this.scan(code)) UI.closeModal(); else st('Kod "' + code + '" dibaca tetapi tiada dalam inventori.');
     };
     $('#pnCamFile').addEventListener('change', async e => {
       const f = e.target.files[0]; if (!f) return;
@@ -1782,7 +1801,7 @@ const PPMN = {
     const v = $('#pnCam');
     let native = null;
     if ('BarcodeDetector' in window) {
-      try { const f = BarcodeDetector.getSupportedFormats ? await BarcodeDetector.getSupportedFormats() : ['code_128']; if (f.includes('code_128')) native = new BarcodeDetector({ formats: ['code_128'] }); } catch (e) { native = null; }
+      try { const f = BarcodeDetector.getSupportedFormats ? await BarcodeDetector.getSupportedFormats() : ['code_128']; const use = PN_FMT.filter(x => f.includes(x)); if (use.length) native = new BarcodeDetector({ formats: use }); } catch (e) { native = null; }
     }
     if (!running) return;
     const cons = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } };
@@ -1803,7 +1822,7 @@ const PPMN = {
     } else {   // pelayar tanpa BarcodeDetector (iPhone/Safari, Firefox, Chrome desktop): guna pustaka ZXing
       try { await this.loadZX(); } catch (e) { st('Pustaka imbasan gagal dimuatkan (perlukan internet). Guna butang gambar di bawah atau pengimbas USB.'); return; }
       if (!running) return;
-      const hints = new Map(); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_128]); hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+      const hints = new Map(); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, PN_ZX.map(f => ZXing.BarcodeFormat[f])); hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
       const reader = new ZXing.BrowserMultiFormatReader(hints, 250);
       stop = () => { try { reader.reset(); } catch (e) { /* abaikan */ } };
       st('Mengimbas… halakan kamera ke barcode.');
@@ -1835,8 +1854,11 @@ const PPMN = {
       if (a === 'printall') return this.printLabels(this.inv());
       if (a === 'scan') { const i = $('#pnScan'); this.scan(i.value); i.value = ''; return i.focus(); }
       if (a === 'camera') return this.camera();
+      if (a === 'camadd') return this.camera('add');
+      if (a === 'newcode') return this.startNew(id);
     });
     pg.addEventListener('keydown', e => {
+      if (e.target.id === 'pnCode' && e.key === 'Enter') { e.preventDefault(); const v = e.target.value.trim(); if (v) { const dup = this.inv().find(x => x.id !== this.editId && x.code.toLowerCase() === v.toLowerCase()); if (dup) UI.toast('Kod ini sudah digunakan: ' + dup.name, 'warn', 4000); const n = $('#pnName'); (n && !n.value ? n : $('#pnQty')).focus(); } return; }
       if (e.target.id === 'pnScan' && (e.key === 'Enter' || e.key === 'Tab') && e.target.value.trim()) { e.preventDefault(); this.scan(e.target.value); e.target.value = ''; }
     });
     // Pengimbas USB/Bluetooth: tangkap taipan pantas walaupun kursor tiada dalam kotak imbas
